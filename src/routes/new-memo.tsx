@@ -183,8 +183,7 @@ function NewMemo() {
     setForm((f) => {
       const netFreight = freightOverride ? f.netFreight : Math.round((f.weightTons || 0) * (f.ratePerTon || 0));
       const unpaid = netFreight - (f.advance || 0);
-      const settled = f.status === "Completed" || !!f.finalPaymentDate;
-      const balance = settled ? 0 : unpaid;
+      const balance = unpaid;
       const totalExpenses = (f.commission || 0) + (f.loadingCharges || 0) + (f.goodsMamuli || 0) + (f.tds || 0) + (f.localDriverGuide || 0);
       const finalPayable = unpaid - totalExpenses;
       const totalHire = f.totalHire || 0;

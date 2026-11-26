@@ -6,15 +6,14 @@ export interface CompletionFields {
 
 /**
  * Business rules for memo/transport completion (single source of truth):
- *  R1: status === "Completed"          => balance is forced to 0.
- *  R2: finalPaymentDate set            => status becomes "Completed" (and so balance 0).
+ *  R1: finalPaymentDate set            => status becomes "Completed".
+ *  R2: balance is never changed by status or by a final payment date.
  * Clearing finalPaymentDate never reverses a Completed status.
  * `finalPayable` is intentionally never touched here.
  */
 export function applyCompletionRules<T extends CompletionFields>(row: T): T {
   const out: CompletionFields = { ...row };
   if (out.finalPaymentDate && out.status !== "Completed") out.status = "Completed";
-  if (out.status === "Completed" && Number(out.balance ?? 0) !== 0) out.balance = 0;
   return out as T;
 }
 
@@ -37,10 +36,10 @@ export function hasOutstandingBalance(row: CompletionFields): boolean {
  * would otherwise write — the patch's value when it defines the key, else the
  * stored value — NOT against `current`. A naive `merged !== current` check lets
  * a violating patch value slip through whenever the patch and the merged result
- * happen to agree on the stored row (e.g. a stale nonzero balance written onto
- * an already-settled row, or a bulk status change that would demote a memo that
- * has a final payment date). This helper closes that gap, so the rule holds for
- * full-form saves, partial patches, and the no-current fallback alike.
+ * happen to agree on the stored row (e.g. a bulk status change that would demote
+ * a memo that has a final payment date). This helper closes that gap, so the
+ * rule holds for full-form saves, partial patches, and the no-current fallback
+ * alike.
  */
 export function buildEnforcedPatch<T extends CompletionFields>(
   current: T | null | undefined,

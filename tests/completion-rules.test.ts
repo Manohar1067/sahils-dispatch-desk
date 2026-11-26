@@ -3,8 +3,8 @@
  * Run with: node --experimental-strip-types tests/completion-rules.test.ts
  *
  * Business rules (single source of truth in src/lib/completionRules.ts):
- *  R1: status === "Completed"   => balance forced to 0.
- *  R2: finalPaymentDate set     => status becomes "Completed" (and so balance 0).
+ *  R1: finalPaymentDate set     => status becomes "Completed".
+ *  R2: balance is never changed by status or by a final payment date.
  *  R3: clearing finalPaymentDate NEVER reverses a Completed status.
  *  R4: finalPayable is never modified by the completion rules.
  *  Pending = balance > 0 AND status !== "Completed" (not the workflow label).
@@ -24,19 +24,19 @@ const row = (over: Record<string, unknown>) => ({
   ...over,
 });
 
-// --- T1: R1 — Completed forces balance 0 -----------------------------------
+// --- T1: Completed keeps its balance ---------------------------------------
 const t1 = applyCompletionRules(row({ status: "Completed", balance: 16250 }));
-assert.equal(t1.balance, 0, "T1: Completed => balance 0");
+assert.equal(t1.balance, 16250, "T1: Completed => balance preserved");
 assert.equal(t1.status, "Completed", "T1: status unchanged");
 
-// --- T2: R1 — Completed with balance already 0 stays 0 ----------------------
+// --- T2: Completed with balance already 0 stays 0 ---------------------------
 const t2 = applyCompletionRules(row({ status: "Completed", balance: 0 }));
 assert.equal(t2.balance, 0, "T2: already 0 stays 0");
 assert.equal(t2.status, "Completed", "T2: status unchanged");
 
-// --- T3: R4 — finalPayable preserved when balance is zeroed -----------------
+// --- T3: R4 — finalPayable preserved, balance untouched ---------------------
 const t3 = applyCompletionRules(row({ status: "Completed", balance: 50000, finalPayable: 32000 }));
-assert.equal(t3.balance, 0, "T3: balance zeroed");
+assert.equal(t3.balance, 50000, "T3: balance preserved");
 assert.equal(t3.finalPayable, 32000, "T3: finalPayable untouched");
 
 // --- T4: R2 — final payment date promotes status ----------------------------
@@ -44,14 +44,14 @@ const t4 = applyCompletionRules(
   row({ status: "Dispatched", balance: 12500, finalPaymentDate: "2026-09-10" }),
 );
 assert.equal(t4.status, "Completed", "T4: fpd set => Completed");
-assert.equal(t4.balance, 0, "T4: fpd set => balance 0");
+assert.equal(t4.balance, 12500, "T4: fpd set => balance preserved");
 
 // --- T5: real production case SRL-2026-000016 (LR Submitted + fpd) ----------
 const t5 = applyCompletionRules(
   row({ status: "LR Submitted", balance: 12500, finalPaymentDate: "2026-09-10" }),
 );
 assert.equal(t5.status, "Completed", "T5: LR Submitted + fpd => Completed");
-assert.equal(t5.balance, 0, "T5: balance 0");
+assert.equal(t5.balance, 12500, "T5: balance preserved");
 
 // --- T6: fpd set + already Completed => no-op -------------------------------
 const t6 = applyCompletionRules(
@@ -82,11 +82,11 @@ const src = row({ status: "Completed", balance: 9999 });
 applyCompletionRules(src);
 assert.equal(src.balance, 9999, "T10: original untouched (pure function)");
 
-// --- T11: merge semantics — bulk patch cannot violate R1 --------------------
+// --- T11: merge semantics — bulk patch cannot demote a row with an fpd ------
 // Simulates updateMemo's merged write: current Completed row + patch {balance:5000}
 const current = row({ status: "Completed", balance: 0, finalPaymentDate: "2026-09-21" });
 const merged = applyCompletionRules({ ...current, balance: 5000 });
-assert.equal(merged.balance, 0, "T11: patch balance on Completed row still 0");
+assert.equal(merged.balance, 5000, "T11: patch balance on Completed row preserved");
 const merged2 = applyCompletionRules({ ...current, status: "Dispatched" });
 assert.equal(merged2.status, "Completed", "T11: fpd still set => status back to Completed");
 
@@ -159,7 +159,7 @@ assert.equal(
 
 // --- T16: CASE 2 — re-save the inconsistent production row unchanged --------
 // Stored: Completed + balance 16750 + fpd 2026-10-05 (the reported record).
-// Form submits its full values (balance already zeroed by the edit form).
+// Form submits its full values (balance preserved).
 const curInconsistent = row({
   status: "Completed",
   balance: 16750,
@@ -167,30 +167,31 @@ const curInconsistent = row({
 });
 const t16 = buildEnforcedPatch(curInconsistent, {
   status: "Completed",
-  balance: 0,
+  balance: 16750,
   finalPaymentDate: "2026-10-05",
 });
-assert.equal(t16.balance, 0, "T16: save writes balance 0");
+assert.equal(t16.balance, 16750, "T16: save preserves balance 16750");
 assert.equal(t16.status, "Completed", "T16: save writes status Completed");
 assert.equal(t16.finalPaymentDate, "2026-10-05", "T16: final pay date kept");
 
-// --- T17: a stale nonzero balance in the patch never survives on a settled row ---
+// --- T17: an explicit balance edit survives on a Completed row ----------------
 const curSettled = row({ status: "Completed", balance: 0, finalPaymentDate: "2026-09-21" });
 const t17 = buildEnforcedPatch(curSettled, { balance: 5000 });
-assert.equal(t17.balance, 0, "T17: stale patch balance corrected to 0");
+assert.equal(t17.balance, 5000, "T17: patch balance preserved");
 assert.equal(t17.status, undefined, "T17: status column not written (stays Completed)");
 
 // --- T18: a memo WITH a final payment date cannot be demoted by a patch -----
 const curFpd = row({ status: "Completed", balance: 12500, finalPaymentDate: "2026-09-10" });
 const t18 = buildEnforcedPatch(curFpd, { status: "Dispatched" });
 assert.equal(t18.status, "Completed", "T18: fpd row stays Completed");
-assert.equal(t18.balance, 0, "T18: balance written as 0");
+assert.equal(t18.balance, undefined, "T18: balance column not written");
 
 // --- T19: CASE 4 — patch sets status Completed only (no balance key) --------
-const curOpen = row({ status: "Dispatched", balance: 16750, finalPaymentDate: "" });
+// Example: Net Freight 81000, Advance 71000, Balance 10000.
+const curOpen = row({ status: "Dispatched", balance: 10000, finalPaymentDate: "", netFreight: 81000, advance: 71000 });
 const t19 = buildEnforcedPatch(curOpen, { status: "Completed" });
 assert.equal(t19.status, "Completed", "T19: status Completed written");
-assert.equal(t19.balance, 0, "T19: balance forced to 0 by the patch");
+assert.equal(t19.balance, undefined, "T19: balance column not written");
 
 // --- T20: CASE 1/3 — fpd entered while patch still carries stale values -----
 const curActive = row({ status: "Dispatched", balance: 60000, finalPaymentDate: "" });
@@ -200,7 +201,7 @@ const t20 = buildEnforcedPatch(curActive, {
   finalPaymentDate: "2026-10-05",
 });
 assert.equal(t20.status, "Completed", "T20: fpd entered => status Completed");
-assert.equal(t20.balance, 0, "T20: fpd entered => balance 0");
+assert.equal(t20.balance, 60000, "T20: fpd entered => balance preserved");
 
 // --- T21: unreadable current row — rules still applied to the patch ---------
 const t21 = buildEnforcedPatch(null, {
@@ -209,7 +210,7 @@ const t21 = buildEnforcedPatch(null, {
   finalPaymentDate: "2026-10-05",
 });
 assert.equal(t21.status, "Completed", "T21: status Completed");
-assert.equal(t21.balance, 0, "T21: balance zeroed without a current row");
+assert.equal(t21.balance, 16750, "T21: balance preserved without a current row");
 const t21b = buildEnforcedPatch(undefined, { status: "Dispatched", balance: 30000 });
 assert.equal(t21b.balance, 30000, "T21: open memo balance preserved (fallback)");
 assert.equal(t21b.status, "Dispatched", "T21: status preserved (fallback)");
