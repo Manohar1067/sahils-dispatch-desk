@@ -703,10 +703,10 @@ export async function createMemo(input: MemoInput): Promise<Memo> {
 }
 export async function updateMemo(id: string, patch: Partial<MemoInput>): Promise<Memo> {
   // Save-time enforcement, applied BEFORE the Supabase update: the effective
-  // patch always satisfies finalPaymentDate set => status "Completed" and
-  // balance 0, and status "Completed" => balance 0 — no matter what the
-  // caller's patch or the stored row contains. Only corrective keys are added,
-  // so every other column is written exactly as the caller provided.
+  // patch always satisfies finalPaymentDate set => status "Completed", no matter
+  // what the caller's patch or the stored row contains. Only corrective keys
+  // are added, so every other column — including balance — is written exactly
+  // as the caller provided.
   // If the current row cannot be read, the rules are still applied to the
   // patch itself (best-effort), instead of writing it through unchecked.
   let current: Memo | undefined;
@@ -899,11 +899,8 @@ export async function syncMemoToTransport(
         patch[col] = val === "" && col.endsWith("_date") ? null : val;
       }
     }
-    // Completion invariant (R3): a settled memo must appear settled in
-    // transport_list too, even though balance never syncs normally.
     if (memo.finalPaymentDate || memo.status === "Completed") {
       patch.status = "Completed";
-      patch.balance = 0;
     }
     if (Object.keys(patch).length === 0) return;
     await supabase.from("transport_list").update(patch).eq("id", existing.id);
@@ -921,7 +918,6 @@ export async function syncMemoToTransport(
     }
     if (memo.finalPaymentDate || memo.status === "Completed") {
       patch.status = "Completed";
-      patch.balance = 0;
     }
     if (Object.keys(patch).length > 0) {
       await supabase.from("transport_list").update(patch).eq("entry_number", entryNumber);
